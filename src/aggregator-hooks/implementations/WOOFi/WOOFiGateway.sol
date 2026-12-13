@@ -83,6 +83,11 @@ contract WOOFiGateway is IWOOFiGateway, Ownable2Step, Pausable {
     }
 
     /// @inheritdoc IWOOFiGateway
+    function isLive() public view returns (bool) {
+        return !paused() && !wooPP.paused();
+    }
+
+    /// @inheritdoc IWOOFiGateway
     /// @dev Also checks what WooPP's `swap` enforces but its `query` skips. `swap` needs no copy, as WooPP itself
     ///      rejects there; WooPP sees the gateway as its caller.
     function query(address fromToken, address toToken, uint256 fromAmount) external view returns (uint256 toAmount) {
@@ -165,7 +170,7 @@ contract WOOFiGateway is IWOOFiGateway, Ownable2Step, Pausable {
         view
         returns (uint256 age)
     {
-        if (paused() || wooPP.paused()) revert GatewayPaused();
+        if (!isLive()) revert GatewayPaused();
         if (!isTokenAllowed[fromToken] || !isTokenAllowed[toToken]) revert TokenNotAllowed();
 
         uint256 postedAt = IWooracle(wooPP.wooracle()).timestamp();

@@ -48,15 +48,28 @@ contract WOOFiAggregator is BaseAggregatorHook {
     ///      liquidity. A single swap is further bounded by the gateway's per-swap notional cap and WooPP's own limits,
     ///      so this overstates the depth any one swap can use; routers should size trades with `quote`.
     function pseudoTotalValueLocked(PoolId poolId) external view override returns (uint256 amount0, uint256 amount1) {
-        return _reserves(poolId);
-    }
-
-    /// @inheritdoc BaseAggregatorHook
-    function _reserves(PoolId poolId) internal view override returns (uint256 amount0, uint256 amount1) {
         PoolKey storage key = poolKeys[poolId];
         if (key.currency0.isAddressZero()) revert PoolDoesNotExist();
         amount0 = gateway.poolSize(Currency.unwrap(key.currency0));
         amount1 = gateway.poolSize(Currency.unwrap(key.currency1));
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev Not live while the gateway or WooPP is paused: every quote and swap reverts `GatewayPaused`.
+    function isLive() external view override returns (bool) {
+        return gateway.isLive();
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev Opted out of URC-3: WooPP holds one reserve of each token for every pair, which every pair sharing the
+    ///      token would report in full (summed TVL counts it once per pair, and every pair shows the same depth).
+    function _reserves(PoolId) internal pure override returns (uint256, uint256) {
+        revert HookStatsNotSupported();
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    function _supportsHookStats() internal pure override returns (bool) {
+        return false;
     }
 
     /// @inheritdoc BaseAggregatorHook

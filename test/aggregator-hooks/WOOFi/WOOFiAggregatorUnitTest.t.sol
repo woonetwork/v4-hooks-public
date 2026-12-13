@@ -10,7 +10,11 @@ import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import {ProtocolFeeLibrary} from "@uniswap/v4-core/src/libraries/ProtocolFeeLibrary.sol";
 import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
+import {IV4ProtocolFeeRuleset} from "@protocol-fees/interfaces/IV4FeePolicy.sol";
+import {BaseAggregatorHook} from "../../../src/aggregator-hooks/BaseAggregatorHook.sol";
 import {IAggregatorHook} from "../../../src/aggregator-hooks/interfaces/IAggregatorHook.sol";
+import {IALFHook} from "../../../src/aggregator-hooks/interfaces/IALFHook.sol";
+import {IHookStats} from "../../../src/aggregator-hooks/interfaces/IHookStats.sol";
 import {WOOFiAggregator} from "../../../src/aggregator-hooks/implementations/WOOFi/WOOFiAggregator.sol";
 import {MockWooracle} from "./mocks/MockWooracle.sol";
 import {WOOFiTestBase} from "./WOOFiTestBase.sol";
@@ -268,6 +272,45 @@ contract WOOFiAggregatorUnitTest is WOOFiTestBase {
         uint256 quoted = _assertQuoteMatchesSwap(weth, usdc, amountIn);
         assertEq(quoted, raw - expectedFee, "quote net of protocol fee");
         assertEq(usdc.balanceOf(tokenJar), expectedFee, "tokenJar fee");
+    }
+
+    // ── URC-3 / URC-4 ──────────────────────────────────────────────────────────
+
+    /// @dev WOOFi opts out of URC-3 (WooPP's reserves are shared by every pair), declares the protocol fee ruleset
+    ///      and URC-4, and the indicative quote equals `quote`.
+    function test_urc_noHookStats_indicativeQuote() public {
+        PoolKey memory key = _key(address(weth), address(usdc), POOL_FEE);
+        assertFalse(hook.supportsInterface(type(IHookStats).interfaceId), "IHookStats");
+        assertTrue(hook.supportsInterface(type(IALFHook).interfaceId), "IALFHook");
+        assertTrue(hook.supportsInterface(type(IV4ProtocolFeeRuleset).interfaceId), "IV4ProtocolFeeRuleset");
+        vm.expectRevert(BaseAggregatorHook.HookStatsNotSupported.selector);
+        hook.getReserves(key);
+        vm.expectRevert(BaseAggregatorHook.HookStatsNotSupported.selector);
+        hook.getEffectiveLiquidity(key);
+
+        bool zeroForOne = address(weth) < address(usdc);
+        assertEq(
+            hook.getIndicativeQuote(key, zeroForOne, -1e18, ""),
+            hook.quote(zeroForOne, -1e18, key.toId()),
+            "indicative quote"
+        );
+        assertEq(hook.getIndicativeQuote(key, zeroForOne, 1e6, ""), 0, "exact-out quotes zero");
+    }
+
+    function test_isLive_followsGatewayAndWooPPPause() public {
+        PoolKey memory key = _key(address(weth), address(usdc), POOL_FEE);
+        bool zeroForOne = address(weth) < address(usdc);
+        assertTrue(hook.isLive(), "live");
+
+        gateway.pause();
+        assertFalse(hook.isLive(), "gateway paused");
+        assertEq(hook.getIndicativeQuote(key, zeroForOne, -1e18, ""), 0, "paused gateway quotes zero");
+        gateway.unpause();
+        assertTrue(hook.isLive(), "gateway unpaused");
+
+        wooPP.pause();
+        assertFalse(hook.isLive(), "WooPP paused");
+        assertEq(hook.getIndicativeQuote(key, zeroForOne, -1e18, ""), 0, "paused WooPP quotes zero");
     }
 
     // ── Fuzz ───────────────────────────────────────────────────────────────────

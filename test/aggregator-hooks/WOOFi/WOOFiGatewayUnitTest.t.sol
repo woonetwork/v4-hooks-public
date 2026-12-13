@@ -180,6 +180,7 @@ contract WOOFiGatewayUnitTest is WOOFiTestBase {
         vm.prank(pauser);
         gateway.pause();
         assertTrue(gateway.paused());
+        assertFalse(gateway.isLive());
 
         vm.expectRevert(WOOFiGateway.GatewayPaused.selector);
         _quote(weth, usdc, 1e18);
@@ -192,6 +193,7 @@ contract WOOFiGatewayUnitTest is WOOFiTestBase {
 
         gateway.unpause();
         assertFalse(gateway.paused());
+        assertTrue(gateway.isLive());
         _assertSpreadSwap(weth, usdc, 1e18, 0);
     }
 
@@ -211,6 +213,7 @@ contract WOOFiGatewayUnitTest is WOOFiTestBase {
     function test_wooPPPaused_quoteAndSwapRevert() public {
         wooPP.pause();
         assertFalse(gateway.paused(), "gateway's own state");
+        assertFalse(gateway.isLive(), "WooPP paused");
         vm.expectRevert(WOOFiGateway.GatewayPaused.selector);
         _quote(weth, usdc, 1e18);
         vm.expectRevert();

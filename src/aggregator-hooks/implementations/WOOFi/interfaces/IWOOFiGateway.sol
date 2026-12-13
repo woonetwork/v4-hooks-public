@@ -10,6 +10,9 @@ interface IWOOFiGateway {
     /// @notice WooPP's reserve of `token`
     function poolSize(address token) external view returns (uint256);
 
+    /// @notice Whether neither the gateway nor WooPP is paused
+    function isLive() external view returns (bool);
+
     /// @notice Output for swapping `fromAmount` of `fromToken` to `toToken`; reverts wherever `swap` would
     function query(address fromToken, address toToken, uint256 fromAmount) external view returns (uint256 toAmount);
 
