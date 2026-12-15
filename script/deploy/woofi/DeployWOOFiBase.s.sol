@@ -4,12 +4,10 @@ pragma solidity 0.8.29;
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {WOOFiDeployScript} from "./WOOFiDeployScript.sol";
 
-/// @notice WOOFi on Base: pools for every pair of USDC, WETH and cbBTC, with gateway ownership offered to the WOOFi
-///         Safe, as deployed on 2026-11-04. See `WOOFiDeployScript` for how to mine the hook salt and run it.
+/// @notice WOOFi on Base: pools for every pair of USDC, WETH and cbBTC. The deployer stays gateway owner, as on the
+///         other chains; it moves to the WOOFi Safe later, on every chain at once (the 2026-11-04 deployment offered
+///         it to the Safe instead). See `WOOFiDeployScript` for how to mine the hook salt and run it.
 contract DeployWOOFiBaseScript is WOOFiDeployScript {
-    /// @dev The 3/6 Safe that owns WooPPV2 and Wooracle
-    address constant WOOFI_SAFE = 0x682F676389BDE27dB6C8a3d8bC6AF0B021E9FfF2;
-
     address constant USDC = 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913;
     address constant WETH = 0x4200000000000000000000000000000000000006;
     address constant CBBTC = 0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf;
@@ -26,6 +24,6 @@ contract DeployWOOFiBaseScript is WOOFiDeployScript {
     }
 
     function nextOwner() public pure override returns (address) {
-        return WOOFI_SAFE;
+        return address(0);
     }
 }

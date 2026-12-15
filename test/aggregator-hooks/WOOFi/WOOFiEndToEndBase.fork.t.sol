@@ -5,7 +5,7 @@ import {WOOFiDeployScript} from "../../../script/deploy/woofi/WOOFiDeployScript.
 import {DeployWOOFiBaseScript} from "../../../script/deploy/woofi/DeployWOOFiBase.s.sol";
 import {IUniversalRouter, IV4Quoter, WOOFiEndToEndTestBase} from "./WOOFiEndToEndTestBase.sol";
 
-/// @notice End-to-end on a Base fork with `DeployWOOFiBase.s.sol`: the WOOFi Safe accepts gateway ownership.
+/// @notice End-to-end on a Base fork with `DeployWOOFiBase.s.sol`: the deployer keeps gateway ownership.
 /// @dev `FORK_RPC_URL_8453` and optional `FORK_BLOCK_NUMBER_8453`; skips when the RPC is unset. Needs `cast` (ffi).
 contract WOOFiEndToEndBaseForkTest is WOOFiEndToEndTestBase {
     address constant USDC = 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913;
@@ -33,8 +33,8 @@ contract WOOFiEndToEndBaseForkTest is WOOFiEndToEndTestBase {
         return (WETH, USDC, 0.1e18);
     }
 
-    function test_e2e_safeOwnsGateway() public view {
-        assertEq(owner, 0x682F676389BDE27dB6C8a3d8bC6AF0B021E9FfF2, "Safe accepted ownership");
+    function test_e2e_deployerOwnsGateway() public view {
+        assertEq(owner, deployer, "no ownership handoff on Base");
     }
 
     function test_e2e_wethToUsdc() public {
