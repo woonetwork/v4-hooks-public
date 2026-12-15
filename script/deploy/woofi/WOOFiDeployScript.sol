@@ -76,15 +76,8 @@ abstract contract WOOFiDeployScript is Script {
     function nextOwner() public pure virtual returns (address);
 
     function run() external returns (WOOFiGateway gateway, WOOFiAggregator hook) {
-        Config memory config = Config({
-            hookSalt: vm.envBytes32("HOOK_SALT"),
-            maxPriceAge: vm.envUint("MAX_PRICE_AGE"),
-            spreadPerSecond: vm.envUint("SPREAD_PER_SECOND"),
-            maxNotionalPerSwap: vm.envUint("MAX_NOTIONAL_PER_SWAP"),
-            pausers: vm.envOr("PAUSERS", ",", new address[](0))
-        });
         (, address deployer,) = vm.readCallers();
-        return deploy(config, deployer);
+        return deploy(_envConfig(vm.envBytes32("HOOK_SALT")), deployer);
     }
 
     function gatewayAddress(address deployer) public pure returns (address) {
@@ -153,8 +146,12 @@ abstract contract WOOFiDeployScript is Script {
     ///
     ///           FOUNDRY_PROFILE=aggregator_hooks forge script script/deploy/woofi/DeployWOOFi<Chain>.s.sol \
     ///             --sig "check(address,address,address)" $DEPLOYER $HOOK $PREVIOUS_GATEWAY --rpc-url $RPC_URL
+    ///
+    ///         On a chain without a previous gateway, pass zero: the settings are then read from the environment
+    ///         variables `run` takes (HOOK_SALT aside).
     /// @dev The deployer is the only pauser the previous gateway is expected to have had
     function check(address deployer, WOOFiAggregator hook, WOOFiGateway previous) external {
+        if (address(previous) == address(0)) return verify(_envConfig(bytes32(0)), deployer, hook);
         address[] memory pausers = new address[](previous.isPauser(deployer) ? 1 : 0);
         if (pausers.length > 0) pausers[0] = deployer;
         verify(
@@ -244,6 +241,16 @@ abstract contract WOOFiDeployScript is Script {
             } catch {}
         }
         console2.log("WARNING: WooPP cannot fill", name);
+    }
+
+    function _envConfig(bytes32 hookSalt) internal view returns (Config memory) {
+        return Config({
+            hookSalt: hookSalt,
+            maxPriceAge: vm.envUint("MAX_PRICE_AGE"),
+            spreadPerSecond: vm.envUint("SPREAD_PER_SECOND"),
+            maxNotionalPerSwap: vm.envUint("MAX_NOTIONAL_PER_SWAP"),
+            pausers: vm.envOr("PAUSERS", ",", new address[](0))
+        });
     }
 
     function _quoteUnit() internal view returns (uint256) {

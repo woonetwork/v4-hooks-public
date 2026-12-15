@@ -94,7 +94,6 @@ abstract contract WOOFiEndToEndTestBase is WOOFiForkUtils {
     uint8 constant SETTLE_ALL = 0x0c;
     uint8 constant TAKE_ALL = 0x0f;
 
-    uint256 constant MAX_PRICE_AGE = 120;
     uint256 constant SPREAD_PER_SECOND = 1e13; // 0.1 bp per second
 
     WOOFiDeployScript script;
@@ -120,6 +119,11 @@ abstract contract WOOFiEndToEndTestBase is WOOFiForkUtils {
     }
 
     function _v4Quoter() internal pure virtual returns (IV4Quoter);
+
+    /// @dev The Wooracle's `staleDuration` on most chains, the longest max price age the gateway accepts
+    function _maxPriceAge() internal pure virtual returns (uint256) {
+        return 120;
+    }
 
     /// @dev 50,000 of WooPP's quote token, in its decimals: 6 for USDC on most chains
     function _maxNotionalPerSwap() internal pure virtual returns (uint256) {
@@ -151,7 +155,7 @@ abstract contract WOOFiEndToEndTestBase is WOOFiForkUtils {
         pausers[0] = pauser;
         config = WOOFiDeployScript.Config({
             hookSalt: _mineHookSalt(script.hookInitCodeHash(deployer)),
-            maxPriceAge: MAX_PRICE_AGE,
+            maxPriceAge: _maxPriceAge(),
             spreadPerSecond: SPREAD_PER_SECOND,
             maxNotionalPerSwap: _maxNotionalPerSwap(),
             pausers: pausers
@@ -171,7 +175,8 @@ abstract contract WOOFiEndToEndTestBase is WOOFiForkUtils {
         address[] memory bases = new address[](tokens.length - 1);
         uint256 n;
         for (uint256 i; i < tokens.length; ++i) {
-            deal(tokens[i], alice, 1e30);
+            // A trillion of each token: USDG on Robinhood Chain keeps balances in 64 bits
+            deal(tokens[i], alice, 10 ** (IERC20Metadata(tokens[i]).decimals() + 12));
             vm.startPrank(alice);
             IERC20(tokens[i]).forceApprove(address(PERMIT2), type(uint256).max);
             PERMIT2.approve(tokens[i], address(_universalRouter()), type(uint160).max, type(uint48).max);
@@ -299,7 +304,7 @@ abstract contract WOOFiEndToEndTestBase is WOOFiForkUtils {
         assertEq(gateway.hook(), address(hook));
         assertEq(gateway.owner(), owner, "gateway owner");
         assertEq(gateway.pendingOwner(), address(0), "no ownership handoff left pending");
-        assertEq(gateway.maxPriceAge(), MAX_PRICE_AGE);
+        assertEq(gateway.maxPriceAge(), _maxPriceAge());
         assertEq(gateway.spreadPerSecond(), SPREAD_PER_SECOND);
         assertEq(gateway.maxNotionalPerSwap(), _maxNotionalPerSwap());
         assertTrue(gateway.isPauser(pauser));
@@ -328,7 +333,7 @@ abstract contract WOOFiEndToEndTestBase is WOOFiForkUtils {
 
         WOOFiDeployScript.Config memory otherConfig = WOOFiDeployScript.Config({
             hookSalt: _mineHookSalt(script.hookInitCodeHash(otherDeployer)),
-            maxPriceAge: MAX_PRICE_AGE,
+            maxPriceAge: _maxPriceAge(),
             spreadPerSecond: SPREAD_PER_SECOND,
             maxNotionalPerSwap: _maxNotionalPerSwap(),
             pausers: new address[](0)
