@@ -28,8 +28,9 @@ contract WOOFiEndToEndBaseForkTest is WOOFiEndToEndTestBase {
         return IV4Quoter(0x0d5e0F971ED27FBfF6c2837bf31316121532048D);
     }
 
+    /// @dev WooPP's Base USDC reserve swings (down to about 1,350 USDC on 2026-12-15), so WETH → USDC stays small
     function _referenceTrade() internal pure override returns (address, address, uint256) {
-        return (WETH, USDC, 1e18);
+        return (WETH, USDC, 0.1e18);
     }
 
     function test_e2e_safeOwnsGateway() public view {
@@ -37,7 +38,7 @@ contract WOOFiEndToEndBaseForkTest is WOOFiEndToEndTestBase {
     }
 
     function test_e2e_wethToUsdc() public {
-        _assertEndToEnd(WETH, USDC, 1e18);
+        _assertEndToEnd(WETH, USDC, 0.1e18);
     }
 
     function test_e2e_usdcToWeth() public {

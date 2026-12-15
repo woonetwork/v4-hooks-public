@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {WOOFiDeployScript} from "../../../script/deploy/woofi/WOOFiDeployScript.sol";
 import {DeployWOOFiAvalancheScript} from "../../../script/deploy/woofi/DeployWOOFiAvalanche.s.sol";
+import {IV4FeePolicy} from "@protocol-fees/interfaces/IV4FeePolicy.sol";
 import {IUniversalRouter, IV4Quoter, WOOFiEndToEndTestBase} from "./WOOFiEndToEndTestBase.sol";
 
 /// @notice End-to-end on an Avalanche fork with `DeployWOOFiAvalanche.s.sol`: the deployer keeps gateway ownership.
@@ -38,6 +39,11 @@ contract WOOFiEndToEndAvalancheForkTest is WOOFiEndToEndTestBase {
 
     function _referenceTrade() internal pure override returns (address, address, uint256) {
         return (WETH_E, USDC, 1e18);
+    }
+
+    /// @dev Avalanche's PoolManager has no protocol fee controller
+    function _feePolicy() internal pure override returns (IV4FeePolicy) {
+        return IV4FeePolicy(address(0));
     }
 
     function test_e2e_deployerOwnsGateway() public view {

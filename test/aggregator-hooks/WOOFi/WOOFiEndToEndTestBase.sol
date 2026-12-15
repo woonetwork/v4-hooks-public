@@ -9,6 +9,16 @@ import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
+import {ProtocolFeeLibrary} from "@uniswap/v4-core/src/libraries/ProtocolFeeLibrary.sol";
+import {IV4FeeAdapter} from "@protocol-fees/interfaces/IV4FeeAdapter.sol";
+import {IV4FeePolicy} from "@protocol-fees/interfaces/IV4FeePolicy.sol";
+import {
+    AGGREGATOR_HOOK_RULESET_KEY,
+    IV4AggregatorHookRuleset
+} from "@protocol-fees/interfaces/IV4AggregatorHookRuleset.sol";
 import {WOOFiAggregator} from "../../../src/aggregator-hooks/implementations/WOOFi/WOOFiAggregator.sol";
 import {WOOFiGateway} from "../../../src/aggregator-hooks/implementations/WOOFi/WOOFiGateway.sol";
 import {WOOFiDeployScript} from "../../../script/deploy/woofi/WOOFiDeployScript.sol";
@@ -54,6 +64,15 @@ interface IV4Quoter {
         returns (uint256 amountOut, uint256 gasEstimate);
 }
 
+interface IOwned {
+    function owner() external view returns (address);
+}
+
+/// @dev Both the flag-based V4FeePolicy and the ruleset one have it
+interface IDefaultFeePolicy {
+    function defaultFee() external view returns (uint24);
+}
+
 /// @notice End-to-end on a chain fork: deploy with the chain's production script (hook salt mined with
 ///         `cast create2` for the 0x77 ID), take gateway ownership the way the script leaves it, then trade the way
 ///         users do: Permit2 + Universal Router (V4_SWAP), quoted through Uniswap's V4Quoter. Chain tests supply the
@@ -64,6 +83,7 @@ interface IV4Quoter {
 abstract contract WOOFiEndToEndTestBase is WOOFiForkUtils {
     using PoolIdLibrary for PoolKey;
     using SafeERC20 for IERC20;
+    using StateLibrary for IPoolManager;
 
     IPermit2 constant PERMIT2 = IPermit2(0x000000000022D473030F116dDEE9F6B43aC78BA3);
     address constant CREATE2_DEPLOYER = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
@@ -104,8 +124,14 @@ abstract contract WOOFiEndToEndTestBase is WOOFiForkUtils {
         return 50_000e6;
     }
 
-    /// @dev A liquid trade for the slippage and pause tests
+    /// @dev A liquid trade for the slippage, pause and protocol fee tests
     function _referenceTrade() internal pure virtual returns (address tokenIn, address tokenOut, uint256 amountIn);
+
+    /// @dev The ruleset V4FeePolicy that protocol-fees Proposals 104/105 deployed (the same address on every chain
+    ///      here), or zero where the PoolManager has no fee controller
+    function _feePolicy() internal pure virtual returns (IV4FeePolicy) {
+        return IV4FeePolicy(0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91);
+    }
 
     function setUp() public {
         string memory chainId = vm.toString(_chainId());
@@ -179,6 +205,18 @@ abstract contract WOOFiEndToEndTestBase is WOOFiForkUtils {
             tickSpacing: 1,
             hooks: IHooks(address(hook))
         });
+    }
+
+    /// @dev Every pool the script initializes: one per pair of its tokens
+    function _poolKeys() internal view returns (PoolKey[] memory keys) {
+        address[] memory tokens = script.tokens();
+        keys = new PoolKey[](tokens.length * (tokens.length - 1) / 2);
+        uint256 n;
+        for (uint256 i; i < tokens.length; ++i) {
+            for (uint256 j = i + 1; j < tokens.length; ++j) {
+                keys[n++] = _key(tokens[i], tokens[j]);
+            }
+        }
     }
 
     function _quoterQuote(address tokenIn, address tokenOut, uint256 amountIn) internal returns (uint256 amountOut) {
@@ -317,5 +355,62 @@ abstract contract WOOFiEndToEndTestBase is WOOFiForkUtils {
         vm.prank(owner);
         gateway.unpause();
         _assertEndToEnd(tokenIn, tokenOut, amountIn);
+    }
+
+    // ── Protocol fee ───────────────────────────────────────────────────────────
+
+    /// @dev On the chain's live V4FeeAdapter: the flag-based policy still in place gives this hook its default fee.
+    ///      Once governance switches the adapter to the ruleset policy, triggering an update sets each pool to the
+    ///      aggregator ruleset's fee for the pair over the hook's multiplier, and a swap pays that share of its
+    ///      output to the token jar.
+    function test_e2e_protocolFee_rulesetPolicy() public {
+        IPoolManager manager = script.poolManager();
+        IV4FeeAdapter adapter = IV4FeeAdapter(manager.protocolFeeController());
+        IV4FeePolicy policy = _feePolicy();
+        if (address(policy) == address(0)) {
+            assertEq(address(adapter), address(0), "no fee controller");
+            return;
+        }
+        PoolKey[] memory keys = _poolKeys();
+
+        if (address(adapter.policy()) != address(policy)) {
+            uint24 defaultFee = IDefaultFeePolicy(address(adapter.policy())).defaultFee();
+            for (uint256 i; i < keys.length; ++i) {
+                assertEq(adapter.getFee(keys[i]), defaultFee, "flag-based policy: default fee");
+            }
+            vm.prank(IOwned(address(adapter)).owner());
+            adapter.setPolicy(policy);
+        }
+        adapter.batchTriggerFeeUpdate(keys);
+
+        IV4AggregatorHookRuleset ruleset =
+            IV4AggregatorHookRuleset(address(policy.rulesets(AGGREGATOR_HOOK_RULESET_KEY)));
+        for (uint256 i; i < keys.length; ++i) {
+            uint24 pairFee = ruleset.isStablePair(keys[i].currency0, keys[i].currency1)
+                ? ruleset.STABLE_PAIR_FEE()
+                : ruleset.VOLATILE_PAIR_FEE();
+            uint24 perDirection = pairFee / hook.protocolFeeMultiplier();
+            assertGt(perDirection, 0, "nonzero fee");
+            (,, uint24 protocolFee,) = manager.getSlot0(keys[i].toId());
+            assertEq(protocolFee, (perDirection << 12) | perDirection, "pool fee");
+        }
+
+        (address tokenIn, address tokenOut, uint256 amountIn) = _referenceTrade();
+        PoolKey memory key = _key(tokenIn, tokenOut);
+        (,, uint24 poolFee,) = manager.getSlot0(key.toId());
+        uint24 directionalFee = tokenIn < tokenOut
+            ? ProtocolFeeLibrary.getZeroForOneFee(poolFee)
+            : ProtocolFeeLibrary.getOneForZeroFee(poolFee);
+        uint256 raw = gateway.query(tokenIn, tokenOut, amountIn);
+        uint256 fee = FullMath.mulDivRoundingUp(
+            raw, directionalFee * hook.protocolFeeMultiplier(), ProtocolFeeLibrary.PIPS_DENOMINATOR
+        );
+        assertEq(hook.quote(tokenIn < tokenOut, -int256(amountIn), key.toId()), raw - fee, "quote net of the fee");
+
+        address jar = adapter.TOKEN_JAR();
+        assertEq(hook.tokenJar(), jar, "hook pays the adapter's token jar");
+        uint256 jarBefore = IERC20(tokenOut).balanceOf(jar);
+        _assertEndToEnd(tokenIn, tokenOut, amountIn);
+        assertEq(IERC20(tokenOut).balanceOf(jar) - jarBefore, fee, "token jar fee");
     }
 }

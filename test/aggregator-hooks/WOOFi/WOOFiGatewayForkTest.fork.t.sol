@@ -151,8 +151,9 @@ contract WOOFiGatewayForkTest is WOOFiForkUtils {
         assertEq(IERC20(tokenOut).balanceOf(address(gateway)) - keptBefore, raw - quoted, "gateway keeps the spread");
     }
 
+    /// @dev WooPP's Base USDC reserve swings (down to about 1,350 USDC on 2026-12-15), so WETH → USDC stays small
     function test_fork_sellBase_wethToUsdc() public {
-        _assertSpreadSwap(WETH, USDC, 1e18);
+        _assertSpreadSwap(WETH, USDC, 0.1e18);
     }
 
     function test_fork_sellQuote_usdcToCbbtc() public {
