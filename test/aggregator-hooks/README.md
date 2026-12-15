@@ -79,6 +79,7 @@ Fork URLs and blocks are **chain-scoped** by chain id (same `.env` can fork Ethe
 | -------------------- | ------------------- | ---------------------------------- |
 | Ethereum mainnet (1) | `FORK_RPC_URL_1`    | `FORK_BLOCK_NUMBER_1` (0 = latest) |
 | Base (8453)          | `FORK_RPC_URL_8453` | `FORK_BLOCK_NUMBER_8453`           |
+| Arbitrum (42161)     | `FORK_RPC_URL_42161` | `FORK_BLOCK_NUMBER_42161`         |
 
 Fork suites read env vars only by chain id—there is no fallback to unsuffixed `FORK_RPC_URL` / `FORK_BLOCK_NUMBER`:
 
@@ -95,6 +96,12 @@ See `.env.example` for keys. Example deployments (verify on-chain before product
 **Velodrome V2 (Base):** `VELODROME_V2_FACTORY` — Aerodrome classic **PoolFactory** `0x420DD381b31aEf6683db6B902084cB0FFECe40Da`; `VELODROME_V2_VOLATILE_POOL` — e.g. vAMM WETH/USDC `0xcDAC0d6c6C59727a65F871236188350531885C43`; `VELODROME_V2_STABLE_POOL` — e.g. sAMM USDC/USDT `0x96508AE8037c6bD16162620187691F1c1e3e07C1` (includes bridged USDT). Each suite skips when its pool is unset.
 
 Uni V3, Slipstream, and Pancake V3 aggregator hooks quote by simulating swaps on the pool (no periphery quoter env vars).
+
+**Arbitrum (42161):** **WOOFi** (`WOOFiAggregatorForkTest`, `WOOFiAggregatorFuzzForkTest`) uses `FORK_RPC_URL_42161` and optional `FORK_BLOCK_NUMBER_42161`, and skips when the RPC is unset. `POOL_MANAGER_42161` and `WOOPP_42161` default to the live PoolManager (`0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32`) and WooPPV2 (`0x5520385bFcf07Ec87C4c53A7d8d65595Dff69FA4`). Setup re-posts the live Wooracle prices as the Wooracle owner (`WOOFiForkUtils`), so the tests do not depend on when the keeper last posted; a warp must stay within the Wooracle's `staleDuration` (120s live). The WOOFi unit tests run against the real WooPPV2 bytecode in `test/aggregator-hooks/WOOFi/precompile/WooPPV2.bin` (built from `woonetwork/woofi-evm` `contracts/spmm/WooPPV2.sol`, solc 0.8.24, via-ir, 200 runs) behind an ERC1967 proxy, with a mock Wooracle.
+
+**Base (8453), WOOFi:** `WOOFiGatewayForkTest` routes through `WOOFiGateway` to the live WooPPV2 for ETH, cbBTC and USDC, using `FORK_RPC_URL_8453` (skips when unset). `POOL_MANAGER_8453` and `WOOPP_8453` default to `0x498581fF718922c3f8e6A244956aF099B2652b2b` and `0x5520385bFcf07Ec87C4c53A7d8d65595Dff69FA4`.
+
+**WOOFi end-to-end, per chain:** `WOOFiEndToEndBaseForkTest` (Base, `FORK_RPC_URL_8453`), `WOOFiEndToEndArbitrumForkTest` (Arbitrum, `FORK_RPC_URL_42161`), `WOOFiEndToEndOptimismForkTest` (Optimism, `FORK_RPC_URL_10`), `WOOFiEndToEndPolygonForkTest` (Polygon, `FORK_RPC_URL_137`), `WOOFiEndToEndAvalancheForkTest` (Avalanche, `FORK_RPC_URL_43114`) and `WOOFiEndToEndBNBForkTest` (BNB Chain, `FORK_RPC_URL_56`) share `WOOFiEndToEndTestBase`. Each deploys with the chain's production script under `script/deploy/woofi/` (mining the `0x77` hook salt with `cast create2` through ffi, so `cast` must be on `PATH`), takes gateway ownership the way the script leaves it (the WOOFi Safe accepts on Base; the deployer keeps it elsewhere), and trades through the live Universal Router V2.0 (V2.1.2 on Avalanche, which has no V2.0) (Permit2 + `V4_SWAP`) with quotes from the live V4Quoter. Each skips when its RPC is unset.
 
 **Base shared:** set `POOL_MANAGER_8453` to the Uniswap v4 **PoolManager** on Base ([deployments](https://docs.uniswap.org/contracts/v4/deployments)).
 
