@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
@@ -97,6 +98,7 @@ abstract contract WOOFiEndToEndTestBase is WOOFiForkUtils {
     uint256 constant SPREAD_PER_SECOND = 1e13; // 0.1 bp per second
 
     WOOFiDeployScript script;
+    WOOFiDeployScript.Config config;
     WOOFiGateway gateway;
     WOOFiAggregator hook;
     /// @dev The gateway owner once deployed: whoever the script offers ownership to (accepted here), else the deployer
@@ -147,7 +149,7 @@ abstract contract WOOFiEndToEndTestBase is WOOFiForkUtils {
         script = _newScript();
         address[] memory pausers = new address[](1);
         pausers[0] = pauser;
-        WOOFiDeployScript.Config memory config = WOOFiDeployScript.Config({
+        config = WOOFiDeployScript.Config({
             hookSalt: _mineHookSalt(script.hookInitCodeHash(deployer)),
             maxPriceAge: MAX_PRICE_AGE,
             spreadPerSecond: SPREAD_PER_SECOND,
@@ -197,13 +199,17 @@ abstract contract WOOFiEndToEndTestBase is WOOFiForkUtils {
     }
 
     function _key(address a, address b) internal view returns (PoolKey memory) {
+        return _keyFor(address(hook), a, b);
+    }
+
+    function _keyFor(address hookAddress, address a, address b) internal pure returns (PoolKey memory) {
         (address t0, address t1) = a < b ? (a, b) : (b, a);
         return PoolKey({
             currency0: Currency.wrap(t0),
             currency1: Currency.wrap(t1),
             fee: 0,
             tickSpacing: 1,
-            hooks: IHooks(address(hook))
+            hooks: IHooks(hookAddress)
         });
     }
 
@@ -320,18 +326,84 @@ abstract contract WOOFiEndToEndTestBase is WOOFiForkUtils {
         );
         assertTrue(ok && predicted.code.length > 0, "front-run deployment");
 
-        WOOFiDeployScript.Config memory config = WOOFiDeployScript.Config({
+        WOOFiDeployScript.Config memory otherConfig = WOOFiDeployScript.Config({
             hookSalt: _mineHookSalt(script.hookInitCodeHash(otherDeployer)),
             maxPriceAge: MAX_PRICE_AGE,
             spreadPerSecond: SPREAD_PER_SECOND,
             maxNotionalPerSwap: _maxNotionalPerSwap(),
             pausers: new address[](0)
         });
-        (WOOFiGateway reused, WOOFiAggregator otherHook) = script.deploy(config, otherDeployer);
+        (WOOFiGateway reused, WOOFiAggregator otherHook) = script.deploy(otherConfig, otherDeployer);
         assertEq(address(reused), predicted, "reused the front-run gateway");
         assertEq(reused.hook(), address(otherHook));
         assertEq(reused.owner(), otherDeployer);
         assertEq(reused.pendingOwner(), script.nextOwner());
+    }
+
+    // ── Re-running and verifying the deployment ────────────────────────────────
+
+    function test_e2e_verify() public {
+        script.verify(config, deployer, hook);
+    }
+
+    function test_e2e_verify_settingMismatch_reverts() public {
+        vm.prank(owner);
+        gateway.setMaxNotionalPerSwap(config.maxNotionalPerSwap + 1);
+        vm.expectRevert(bytes("gateway: maxNotionalPerSwap"));
+        script.verify(config, deployer, hook);
+    }
+
+    /// @dev A cap written in the wrong decimals (6 vs 18) is off by 1e12, so it lands above 100,000 or below one whole
+    ///      quote token
+    function test_e2e_deploy_capInWrongDecimals_reverts() public {
+        uint256 unit = 10 ** IERC20Metadata(gateway.wooPP().quoteToken()).decimals();
+        WOOFiDeployScript.Config memory wrong = config;
+        wrong.maxNotionalPerSwap = 100_000 * unit + 1;
+        vm.expectRevert(bytes("notional cap not in the quote token's decimals"));
+        script.deploy(wrong, deployer);
+
+        wrong.maxNotionalPerSwap = unit - 1;
+        vm.expectRevert(bytes("notional cap not in the quote token's decimals"));
+        script.deploy(wrong, deployer);
+    }
+
+    function test_e2e_rerun_changesNothing() public {
+        vm.recordLogs();
+        script.deploy(config, deployer);
+        assertEq(vm.getRecordedLogs().length, 0, "no state change");
+    }
+
+    /// @dev A broadcast cut short after the hook and the allowlist, with one pool initialized by someone else in the
+    ///      meantime (at another price): running the script again finishes the deployment
+    function test_e2e_rerun_finishesPartialDeployment() public {
+        address other = makeAddr("woofi_other_deployer");
+        WOOFiDeployScript.Config memory otherConfig = config;
+        otherConfig.hookSalt = _mineHookSalt(script.hookInitCodeHash(other));
+        address otherGateway = script.gatewayAddress(other);
+        bytes memory hookInitCode =
+            abi.encodePacked(type(WOOFiAggregator).creationCode, abi.encode(script.poolManager(), otherGateway));
+        address otherHook = vm.computeCreate2Address(otherConfig.hookSalt, keccak256(hookInitCode), CREATE2_DEPLOYER);
+
+        (bool gatewayOk,) = CREATE2_DEPLOYER.call(
+            abi.encodePacked(
+                keccak256("WOOFiGateway"), type(WOOFiGateway).creationCode, abi.encode(gateway.wooPP(), other)
+            )
+        );
+        (bool hookOk,) = CREATE2_DEPLOYER.call(abi.encodePacked(otherConfig.hookSalt, hookInitCode));
+        assertTrue(gatewayOk && hookOk && otherHook.code.length > 0, "partial deployment");
+        address[] memory tokens = script.tokens();
+        vm.startPrank(other);
+        WOOFiGateway(otherGateway).setHook(otherHook);
+        for (uint256 i; i < tokens.length; ++i) {
+            WOOFiGateway(otherGateway).setTokenAllowed(tokens[i], true);
+        }
+        vm.stopPrank();
+        script.poolManager().initialize(_keyFor(otherHook, tokens[0], tokens[1]), uint160(1) << 100);
+
+        (WOOFiGateway finishedGateway, WOOFiAggregator finishedHook) = script.deploy(otherConfig, other);
+        assertEq(address(finishedGateway), otherGateway);
+        assertEq(address(finishedHook), otherHook);
+        script.verify(otherConfig, other, finishedHook);
     }
 
     // ── Trading through the Universal Router ───────────────────────────────────
